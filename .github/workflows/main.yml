@@ -5,6 +5,13 @@ on:
     branches: [main]
   workflow_dispatch: {}
 
+permissions:
+  contents: write
+
+concurrency:
+  group: omni-build
+  cancel-in-progress: true
+
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -25,6 +32,17 @@ jobs:
         run: |
           mkdir -p www
           cp index.html www/index.html
+
+      # A versão vem do título do index.html (ex.: "Omni RP · v1.8.18")
+      - name: Ler a versão
+        id: ver
+        run: |
+          V=$(grep -o 'Omni RP · v[0-9.]*' index.html | head -1 | sed 's/.*v//')
+          [ -n "$V" ] || { echo "Versão não encontrada no título do index.html"; exit 1; }
+          IFS=. read a b c <<< "$V"
+          echo "v=$V" >> $GITHUB_OUTPUT
+          echo "code=$((a*10000 + b*100 + c))" >> $GITHUB_OUTPUT
+          echo "Versão $V"
 
       - name: Instalar dependências
         run: |
@@ -58,13 +76,83 @@ jobs:
           cp splash.png $R/drawable/splash.png
           sed -i 's#<string name="app_name">.*</string>#<string name="app_name">Omni RP</string>#; s#<string name="title_activity_main">.*</string>#<string name="title_activity_main">Omni RP</string>#' $R/values/strings.xml
 
-      - name: Compilar APK (debug)
+      # Mesma chave em todas as versões: o APK novo instala por cima do antigo
+      - name: Chave de assinatura fixa
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE }}
+        run: |
+          [ -n "$KS" ] || { echo "Falta o segredo ANDROID_KEYSTORE (Settings > Secrets and variables > Actions)"; exit 1; }
+          mkdir -p ~/.android
+          echo "$KS" | base64 -d > ~/.android/debug.keystore
+
+      - name: Número da versão no Android
+        run: |
+          G=android/app/build.gradle
+          sed -i -E "s/versionCode [0-9]+/versionCode ${{ steps.ver.outputs.code }}/; s/versionName \"[^\"]*\"/versionName \"${{ steps.ver.outputs.v }}\"/" $G
+          grep -E "versionCode|versionName" $G
+
+      - name: Compilar APK
         run: |
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../Omni-RP-v${{ steps.ver.outputs.v }}.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: omni-rp-apk
-          path: android/app/build/outputs/apk/debug/*.apk
+          path: Omni-RP-v*.apk
+
+  exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Montar o app de PC (Electron)
+        shell: bash
+        run: |
+          V=$(grep -o 'Omni RP · v[0-9.]*' index.html | head -1 | sed 's/.*v//')
+          cp index.html desktop/index.html
+          cp icone.png desktop/icone.png
+          cd desktop
+          node -e "const f='package.json',p=require('./'+f);p.version='$V';require('fs').writeFileSync(f,JSON.stringify(p,null,2))"
+          npm install
+          npx electron-builder --win nsis --publish never
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: omni-rp-exe
+          path: |
+            desktop/dist/*.exe
+            desktop/dist/*.blockmap
+            desktop/dist/latest.yml
+
+  release:
+    needs: [apk, exe]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ler a versão
+        id: ver
+        run: echo "v=$(grep -o 'Omni RP · v[0-9.]*' index.html | head -1 | sed 's/.*v//')" >> $GITHUB_OUTPUT
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: saida
+          merge-multiple: true
+
+      - name: Publicar a versão
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.v }}
+          name: Omni RP v${{ steps.ver.outputs.v }}
+          body: |
+            Celular: baixe o Omni-RP-v${{ steps.ver.outputs.v }}.apk e instale (atualiza por cima da versão anterior).
+            PC: baixe o Omni-RP-Setup-${{ steps.ver.outputs.v }}.exe na primeira vez; depois ele se atualiza sozinho.
+          files: saida/*
+          make_latest: true
