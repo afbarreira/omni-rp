@@ -1,0 +1,24 @@
+{
+  "name": "omni-rp",
+  "productName": "Omni RP",
+  "version": "0.0.0",
+  "description": "Omni RP - campanhas de RPG",
+  "author": "Omni RP",
+  "main": "main.js",
+  "private": true,
+  "dependencies": {
+    "electron-updater": "^6.3.9"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.quadromissoes.app",
+    "productName": "Omni RP",
+    "files": ["main.js", "index.html", "icone.png"],
+    "win": { "target": "nsis", "icon": "icone.png", "artifactName": "Omni-RP-Setup-${version}.${ext}" },
+    "nsis": { "oneClick": true, "perMachine": false, "shortcutName": "Omni RP" },
+    "publish": [{ "provider": "github", "owner": "afbarreira", "repo": "omni-rp" }]
+  }
+}
