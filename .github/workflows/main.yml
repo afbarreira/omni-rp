@@ -84,6 +84,7 @@ jobs:
           [ -n "$KS" ] || { echo "Falta o segredo ANDROID_KEYSTORE (Settings > Secrets and variables > Actions)"; exit 1; }
           mkdir -p ~/.android
           echo "$KS" | base64 -d > ~/.android/debug.keystore
+          keytool -list -keystore ~/.android/debug.keystore -storepass android | grep -i androiddebugkey
 
       - name: Número da versão no Android
         run: |
@@ -96,7 +97,11 @@ jobs:
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk ../Omni-RP-v${{ steps.ver.outputs.v }}.apk
+          # assina explicitamente com a chave fixa (o Gradle do runner usa outra pasta para a chave de debug)
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          $BT/apksigner sign --ks ~/.android/debug.keystore --ks-pass pass:android --ks-key-alias androiddebugkey --key-pass pass:android --out ../Omni-RP-v${{ steps.ver.outputs.v }}.apk app/build/outputs/apk/debug/app-debug.apk
+          $BT/apksigner verify --print-certs ../Omni-RP-v${{ steps.ver.outputs.v }}.apk | grep -i "certificate DN"
+          $BT/apksigner verify --print-certs ../Omni-RP-v${{ steps.ver.outputs.v }}.apk | grep -q "CN=Omni RP" || { echo "APK não foi assinado com a chave do Omni"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:
